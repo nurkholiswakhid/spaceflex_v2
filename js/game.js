@@ -326,29 +326,38 @@ var game = {
             </div>
         `,
         showCancelButton: true,
+        showDenyButton: true,
         focusConfirm: false,
         allowOutsideClick: false,
         confirmButtonText: '🔄 Play Again',
         cancelButtonText: '📤 Share Results',
+        denyButtonText: '🤖 AI Feedback',
         customClass: {
             confirmButton: 'swal2-krem-btn',
             cancelButton: 'swal2-biru-btn',
+            denyButton: 'swal2-biru-btn',
             popup: 'swal2-enhanced-popup'
         },
         preConfirm: () => this.resetGame()
     }).then((result) => {
-        if (result.isDismissed) {
-            this.shareResults({
-                playerName, 
-                playerAbsence, 
-                score, 
-                totalQuestions,
-                correctAnswers, 
-                wrongAnswers,
-                performanceLevel,
-                correctDetails: this.solved.join(', ') || 'None',
-                wrongDetails: levels.map(level => level.name).filter(name => !this.solved.includes(name)).join(', ') || 'None'
-            });
+        const quizData = {
+            playerName, 
+            playerAbsence, 
+            score, 
+            totalQuestions,
+            correctAnswers, 
+            wrongAnswers,
+            performanceLevel,
+            correctDetails: this.solved.join(', ') || 'None',
+            wrongDetails: levels.map(level => level.name).filter(name => !this.solved.includes(name)).join(', ') || 'None'
+        };
+
+        if (result.isConfirmed) {
+            // resetGame is handled by preConfirm
+        } else if (result.isDenied) {
+            this.getAIFeedback(quizData);
+        } else if (result.isDismissed) {
+            this.shareResults(quizData);
         }
     });
 },
@@ -435,6 +444,97 @@ generateProgressDots: function () {
       console.error('Error saving data:', error);
       Swal.fire('Error', 'Failed to save results. Please try again.', 'error');
     });
+  },
+
+  /**
+   * Get AI Feedback and learning suggestions using Google Gemini API
+   */
+  getAIFeedback: async function(quizData) {
+    // URL Default Ollama Local
+    const OLLAMA_URL = 'http://localhost:11434/api/generate';
+    // Gunakan qwen2.5:0.5b yang ukurannya HANYA ~400MB karena RAM yang tersedia sangat terbatas
+    const OLLAMA_MODEL = 'qwen2.5:0.5b'; 
+
+    // Show loading state
+    Swal.fire({
+      title: '🤖 Mencari Insight...',
+      html: 'Mohon tunggu, AI lokal sedang menganalisis jawaban Anda...',
+      allowOutsideClick: false,
+      didOpen: () => {
+        Swal.showLoading();
+      }
+    });
+
+    const prompt = `Anda adalah instruktur ahli CSS Flexbox. Analisis hasil kuis game murid berikut dan berikan feedback yang singkat, memotivasi, serta saran pembelajaran ke depan (learning path) yang spesifik.
+    
+    Nama Murid: ${quizData.playerName}
+    Skor: ${quizData.score}% (${quizData.correctAnswers} benar, ${quizData.wrongAnswers} salah)
+    Level Performa: ${quizData.performanceLevel}
+    Jawaban Benar (Level yg diselesaikan): ${quizData.correctDetails}
+    Jawaban Salah (Level yg dilewati/gagal): ${quizData.wrongDetails}
+    
+    Sapa murid secara langsung dengan namanya. Buat respon yang ringkas, menarik, gunakan format markdown (bullet points, teks tebal). Fokus pada konsep CSS Flexbox apa yang mungkin perlu mereka pelajari ulang berdasarkan jawaban yang salah. Jika semua benar, berikan tips flexbox lanjutan (advanced tips).
+    Respons harus dalam Bahasa Indonesia.`;
+
+    try {
+      const response = await fetch(OLLAMA_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: OLLAMA_MODEL,
+          prompt: prompt,
+          stream: false
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Gagal menghubungi Ollama. Pastikan aplikasi Ollama sudah berjalan di background (localhost:11434).');
+      }
+
+      const data = await response.json();
+      const aiText = data.response;
+
+      // Simple Markdown replacement for Bold and Newlines
+      let htmlContent = `<div style="text-align: left; font-size: 0.95em; max-height: 400px; overflow-y: auto; padding: 15px; background: rgba(0,0,0,0.1); border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); word-wrap: break-word;">`;
+      
+      let formattedText = aiText
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+        .replace(/\n\n/g, '<br><br>')
+        .replace(/\n- /g, '<br>• ')
+        .replace(/\n\*/g, '<br>• ');
+
+      htmlContent += formattedText + `</div>`;
+
+      Swal.fire({
+        title: '🤖 Saran Pembelajaran AI',
+        html: htmlContent,
+        icon: 'success',
+        confirmButtonText: 'Kembali ke Hasil',
+        customClass: {
+          confirmButton: 'swal2-biru-btn',
+          popup: 'swal2-enhanced-popup'
+        }
+      }).then(() => {
+        this.showResults(); // Back to results to allow other actions
+      });
+
+    } catch (error) {
+       Swal.fire({
+        title: '⚠️ Oops!',
+        text: error.message,
+        icon: 'warning',
+        confirmButtonText: 'Mengerti',
+        customClass: {
+          confirmButton: 'swal2-krem-btn',
+          popup: 'swal2-enhanced-popup'
+        }
+      }).then(() => {
+        this.showResults(); // Back to results
+      });
+    }
   },
 
   // ===========================================
